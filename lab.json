@@ -1,0 +1,122 @@
+{
+  "name": "BINYU LABS",
+  "bind": "127.0.0.1",
+  "port": 7700,
+  "token": "",
+  "ds4_repo": "https://github.com/0xSufi/ds4",
+  "ds4_branch": "main",
+  "defaults": {
+    "scan_dirs": [
+      "~/labctl/models",
+      "~/models",
+      "~/Desktop/models",
+      "~/Desktop/ds4/gguf",
+      "~/toshi-lab/models"
+    ],
+    "scan_depth": 5,
+    "llama_bins": [
+      "~/Desktop/monorepo/llama.cpp/build/bin/llama-server",
+      "~/llama.cpp/build/bin/llama-server"
+    ],
+    "ds4_dirs": [
+      "~/.labctl/runtimes/ds4",
+      "~/Desktop/ds4",
+      "~/ds4"
+    ],
+    "strata_roots": [
+      "~/.local/share/strata"
+    ],
+    "runtime_dir": "~/.labctl/runtimes",
+    "model_dir": "~/labctl/models",
+    "ds4_make": "cuda-generic"
+  },
+  "hosts": [
+    {
+      "id": "workstation",
+      "callsign": "WS-01",
+      "label": "WORKSTATION",
+      "role": "CONTROL DECK",
+      "ssh": null,
+      "addr": "192.168.1.231",
+      "model_dir": "/data4/labctl/models",
+      "scan_dirs": [
+        "/data4/labctl/models",
+        "/data4/ex-cc/ai-toshi/models",
+        "/data4/ex-cc/new-att/models"
+      ],
+      "llama_bins": [
+        "/data4/monorepo/llama.cpp/build/bin/llama-server"
+      ],
+      "ds4_dirs": [
+        "~/.labctl/runtimes/ds4",
+        "/data4/ex-cc/ds4"
+      ],
+      "jev_dirs": [
+        "/data4/ex-cc/jev-ai"
+      ]
+    },
+    {
+      "id": "server",
+      "callsign": "SRV-02",
+      "label": "SUPER SERVER",
+      "role": "CORE / STORAGE",
+      "ssh": "binyu@server",
+      "addr": "192.168.1.252",
+      "model_dir": "/mnt/cache/labctl/models",
+      "scan_dirs": [
+        "/mnt/cache/labctl/models",
+        "~/toshi-lab/models",
+        "~/models"
+      ],
+      "runtime_dir": "/mnt/cache/labctl/runtimes"
+    },
+    {
+      "id": "spark",
+      "callsign": "SPK-03",
+      "label": "DGX SPARK",
+      "role": "UNIFIED MEMORY",
+      "ssh": "binyu@spark",
+      "addr": "192.168.1.240",
+      "ds4_make": "cuda-spark",
+      "ds4_dirs": [
+        "~/Desktop/ds4",
+        "~/.labctl/runtimes/ds4",
+        "~/ds4"
+      ]
+    },
+    {
+      "id": "workstation3",
+      "callsign": "WS-04",
+      "label": "WORKSTATION 3",
+      "role": "DUAL 3090",
+      "ssh": "binyu@workstation3",
+      "addr": "192.168.1.237",
+      "model_dir": "/mnt/gta5/labctl/models",
+      "runtime_dir": "/mnt/gta5/labctl/runtimes",
+      "scan_dirs": [
+        "/mnt/gta5/labctl/models",
+        "/mnt/gta5/strata-models",
+        "~/toshi-lab/models"
+      ],
+      "ds4_dirs": [
+        "/mnt/gta5/labctl/runtimes/ds4",
+        "~/ds4"
+      ],
+      "strata_roots": [
+        "/mnt/gta5/strata",
+        "~/.local/share/strata"
+      ],
+      "jev_dirs": [
+        "/mnt/gta5/dyspel-gpu/jev-ai"
+      ]
+    }
+  ],
+  "gateway": {
+    "key": "",
+    "disabled": [],
+    "strategy": "least_busy",
+    "bind": "lan",
+    "enabled": true,
+    "port": 7710
+  }
+}
