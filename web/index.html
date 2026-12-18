@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LAB//CONTROL — Network Operations</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23050807'/%3E%3Cpath d='M32 6 58 20v24L32 58 6 44V20z' fill='none' stroke='%23ffb000' stroke-width='4'/%3E%3Cpath d='M19 25l13 22 13-22' fill='none' stroke='%23ffb000' stroke-width='5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="mark" viewBox="0 0 64 64">
+    <path d="M32 4 58 18v28L32 60 6 46V18z" fill="none" stroke="#ffb000" stroke-width="2.5"/>
+    <path d="M32 11 52 22v20L32 53 12 42V22z" fill="rgba(255,176,0,.08)" stroke="#6b4a00" stroke-width="1"/>
+    <path d="M19 24l13 22 13-22" fill="none" stroke="#ffb000" stroke-width="4.5" stroke-linejoin="miter"/>
+    <path d="M26 24l6 10 6-10" fill="none" stroke="#ffd98a" stroke-width="2"/>
+    <circle cx="32" cy="4" r="2.2" fill="#ffb000"/><circle cx="32" cy="60" r="2.2" fill="#ffb000"/>
+  </symbol>
+</svg>
+
+<div id="boot">
+  <svg><use href="#mark"/></svg>
+  <div class="bt">LAB//CONTROL</div>
+  <div class="bs">BUILDING BETTER MODELS</div>
+  <div class="bl"><i id="bootbar"></i></div>
+  <pre id="bootlog"></pre>
+</div>
+
+<div id="app">
+  <header id="top">
+    <div class="brand">
+      <svg><use href="#mark"/></svg>
+      <div>
+        <div class="t1">LAB//CONTROL</div>
+        <div class="t2" id="brandsub">NETWORK OPERATIONS CENTRE</div>
+      </div>
+    </div>
+    <div class="fleet" id="fleet"></div>
+    <div class="topright">
+      <div class="clock"><div class="c" id="clk">--:--:--</div><div class="d" id="clkd">—</div></div>
+      <div class="decks"><button class="btn" data-act="compute" data-tab="fleet" title="Aggregate CPU load and power, running tasks"><span class="lgl">COMPUTE</span><span class="sml">CPU</span></button><button class="btn" data-act="storage" data-tab="drives" title="Drives, health, volumes, live I/O"><span class="lgl">STORAGE</span><span class="sml">DISK</span></button><button class="btn" data-act="net" data-tab="links" title="Interfaces, link matrix, load balancer"><span class="lgl">NETWORK</span><span class="sml">NET</span></button></div>
+      <button class="btn" data-act="terminal" title="Remote shell ( ` )">&gt;_<span class="lgl"> SHELL</span></button>
+      <button class="btn ghost" data-act="config" title="Lab configuration">CONFIG</button>
+    </div>
+  </header>
+
+  <div id="main">
+    <div class="col">
+      <section class="panel" style="flex:1">
+        <div class="ph"><span class="tab">MODEL ARMORY</span><span class="sub" id="armcount"></span><span class="sp"></span>
+          <button class="icon" data-act="rescan" title="Rescan all nodes">↻</button></div>
+        <div class="search"><input class="inp" id="q" placeholder="SEARCH WEIGHTS  ( / )" spellcheck="false" autocomplete="off"></div>
+        <div class="chips" id="rtchips"></div>
+        <div class="pb" id="armory"></div>
+      </section>
+    </div>
+
+    <div class="col"><div id="bays"></div></div>
+
+    <div class="col">
+      <section class="panel" id="topo">
+        <div class="ph"><span class="tab">TOPOLOGY</span><span class="sub" id="toposub">LAN 192.168.1.0/24</span></div>
+        <div class="pb" style="overflow:hidden"><svg id="toposvg" viewBox="0 0 320 166" preserveAspectRatio="xMidYMid meet"></svg></div>
+      </section>
+      <section class="panel" id="gwp" data-act="net" data-tab="balancer" title="Central load balancer — click for pools, routing and statistics">
+        <div class="ph"><span class="tab">LOAD BALANCER</span><span class="sub" id="gwsub"></span></div>
+        <div id="gwbody"></div>
+      </section>
+      <section class="panel" style="flex:0 1 auto; max-height:26%">
+        <div class="ph"><span class="tab">OPERATIONS</span><span class="sub" id="opcount"></span><span class="sp"></span>
+          <button class="icon" data-act="clear-tasks" title="Clear finished">⌫</button></div>
+        <div class="pb" id="tasks"></div>
+      </section>
+      <section class="panel" style="flex:0 1 auto; max-height:22%">
+        <div class="ph"><span class="tab">ALERTS</span><span class="sub" id="alcount"></span></div>
+        <div class="pb" id="alerts"></div>
+      </section>
+      <section class="panel" style="flex:1 1 80px">
+        <div class="ph"><span class="tab">EVENT LOG</span><span class="sub">MISSION CLOCK UTC</span></div>
+        <div class="pb" id="events"></div>
+      </section>
+    </div>
+  </div>
+
+  <footer id="foot">
+    <span class="lab" id="footlab">STATUS</span>
+    <div id="ticker"><div id="tickin"></div></div>
+    <span class="keys"><b>DRAG</b> model → node to serve · <b>DRAG</b> engine → node to migrate · <b>/</b> search · <b>`</b> shell · <b>ESC</b> close</span>
+  </footer>
+</div>
+
+<div id="overlays"></div>
+<div id="toasts"></div>
+<script src="charts.js"></script>
+<script src="net.js"></script>
+<script src="storage.js"></script>
+<script src="compute.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
