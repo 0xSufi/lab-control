@@ -235,12 +235,27 @@ Top level: `bind`, `port`, `token` (optional; required in the
 | Key | Meaning |
 | --- | --- |
 | `ssh` | `user@host`; `null` for the machine running the console. |
-| `addr` | LAN address shown in endpoints. |
+| `addr` | LAN address the node is expected at. The console follows the node if it moves (below). |
 | `scan_dirs`, `scan_depth` | Where to look for `.gguf` files. |
 | `model_dir` | Where transferred weights land. |
 | `runtime_dir` | Where the console builds runtimes. |
 | `llama_bins`, `llama_src`, `ds4_dirs`, `strata_roots` | Existing installs to detect. |
 | `ds4_make` | Make target for the ds4 fork. |
+
+### When a node changes address
+
+A new DHCP lease, a different network adapter or a stale `/etc/hosts` entry can move a node away from what
+`lab.json` says. The console follows it:
+
+- Every inventory (each 90 s) reports the node's addresses. If the configured one is gone, the node's current
+  LAN address is used everywhere — endpoints, the balancer, peer pings, link tests — and the operations log
+  records `ADDRESS CHANGED`.
+- If SSH can no longer reach the node, the console looks for it: the configured name, the last address that
+  worked, `<hostname>.local` over mDNS, and the node's MAC addresses in the LAN neighbour table after pinging
+  the console's subnet (at most once a minute, /22 or smaller). A candidate is adopted only if SSH verifies the
+  host key stored for the configured name (`HostKeyAlias`) and the machine reports the same hostname.
+- What it learned is kept in `state/addrs.json`, so a restart starts from the last known place. `lab.json`
+  is never rewritten; a bay whose address differs from it shows the address in amber with `⇄`.
 
 ## Access
 

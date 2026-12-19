@@ -122,11 +122,193 @@ def log_event(level, host, msg):
     HUB.publish("event", ev)
 
 
+# ════════════════════════════ node addresses ════════════════════════════
+# lab.json names each node (ssh "user@name", addr).  DHCP leases, a new NIC or a stale /etc/hosts entry can move a node
+# away from both.  The console keeps what it last saw working in state/addrs.json:
+#   route — what ssh connects to when the configured name no longer leads to the node
+#   addr  — the node's LAN address, used for display, the balancer, peer pings and link tests
+#   macs, hostname — what is used to find the node again and to check it is the same machine
+ADDRS_PATH = os.path.join(STATE_DIR, "addrs.json")
+ADDRS = {}
+ADDR_LOCK = threading.Lock()
+SWEEP = {"t": 0.0}
+UNREACHABLE = re.compile(r"No route to host|Connection timed out|timed out during banner|Connection refused|Could not resolve|"
+                         r"Name or service not known|Network is unreachable|Host is down|Temporary failure in name resolution", re.I)
+
+
+def save_addrs():
+    try:
+        tmp = ADDRS_PATH + ".tmp"
+        json.dump(ADDRS, open(tmp, "w"), indent=1)
+        os.replace(tmp, ADDRS_PATH)
+    except Exception:
+        pass
+
+
+def ssh_parts(hid):
+    """(user, configured host) from the node's ssh target, or (None, None) for the local machine."""
+    t = host_cfg(hid).get("ssh")
+    if not t:
+        return None, None
+    user, _, host = t.rpartition("@")
+    return user or None, host
+
+
+def ssh_argv(hid):
+    """ssh + options + destination for a node, following the route found last time it moved."""
+    user, name = ssh_parts(hid)
+    if not name:
+        return None
+    route = (ADDRS.get(hid) or {}).get("route")
+    if not route or route == name:
+        return ["ssh"] + SSH_OPTS + [host_cfg(hid)["ssh"]]
+    # Same host key check as before: verify against the key stored for the configured name.
+    return ["ssh"] + SSH_OPTS + ["-o", "HostKeyAlias=" + name, ("%s@%s" % (user, route)) if user else route]
+
+
+def live_addr(hid):
+    return (ADDRS.get(hid) or {}).get("addr") or host_cfg(hid).get("addr") or ""
+
+
+def node_ips(inv):
+    """IPv4 addresses on the node's physical and default-route interfaces (no tunnels, bridges or link-local)."""
+    net = (inv or {}).get("net") or {}
+    out = []
+    for i in sorted(net.get("ifaces") or [], key=lambda i: not i.get("default")):
+        if i.get("kind") == "tunnel" and not i.get("default"):
+            continue
+        for ip in i.get("ips") or []:
+            ip = ip.split("/")[0]
+            if not ip.startswith(("169.254.", "127.")) and ip not in out:
+                out.append(ip)
+    return out
+
+
+def learn_addr(hid, inv):
+    """Called with every inventory: keep the node's address in step with what it actually has."""
+    ips = node_ips(inv)
+    if not ips:
+        return
+    cfg_addr = host_cfg(hid).get("addr") or ""
+    with ADDR_LOCK:
+        rec = dict(ADDRS.get(hid) or {})
+        cur = rec.get("addr") or cfg_addr
+        route = rec.get("route")
+        if cur in ips:
+            new = cur                                   # still owned — never flap between a node's several addresses
+        elif cfg_addr in ips:
+            new = cfg_addr
+        elif route in ips:
+            new = route
+        else:
+            new = ips[0]
+        macs = sorted({i["mac"] for i in ((inv.get("net") or {}).get("ifaces") or [])
+                       if i.get("mac") and i.get("kind") != "tunnel" and i["mac"] != "00:00:00:00:00:00"})
+        rec.update(addr=None if new == cfg_addr else new, ips=ips, macs=macs or rec.get("macs") or [],
+                   hostname=inv.get("hostname") or rec.get("hostname"), seen=time.time())
+        rec = {k: v for k, v in rec.items() if v not in (None, "", [])}
+        changed = new != cur
+        ADDRS[hid] = rec
+        save_addrs()
+    if changed:
+        log_event("warn", hid, "ADDRESS CHANGED — %s → %s" % (cur or "?", new))
+        on_addr_change(hid)
+
+
+def on_addr_change(hid):
+    """Peers ping by address and the balancer dials by address: bring both up to date."""
+    HUB.publish("reload", {})
+    gw_configure()
+    for o, h in list(HOSTS.items()):
+        if o != hid and h.online:
+            h.restart()                                 # agents get the new peer list on their next start
+
+
+def discover(hid):
+    """Places the node could be now, most likely first."""
+    user, name = ssh_parts(hid)
+    rec = ADDRS.get(hid) or {}
+    cands = [name, rec.get("route"), rec.get("addr"), host_cfg(hid).get("addr")]
+    for n in {rec.get("hostname"), name, hid} - {None}:
+        if "." in n and not n.endswith(".local"):
+            continue
+        rc, out, _ = run_local(["getent", "hosts", n if n.endswith(".local") else n + ".local"], 4)
+        cands += [l.split()[0] for l in out.splitlines() if l.strip() and "." in l.split()[0]]
+    macs = {m.lower() for m in (rec.get("macs") or []) + ([HOSTS[hid].mac] if hid in HOSTS and HOSTS[hid].mac else [])}
+    if macs:
+        neigh = lan_neighbours(sweep=True)
+        cands += [ip for ip, mac in neigh if mac in macs]
+    seen, out = set(), []
+    for c in cands:
+        if c and c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out
+
+
+def run_local(argv, timeout):
+    try:
+        p = subprocess.run(argv, capture_output=True, timeout=timeout)
+        return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+    except Exception as e:
+        return 1, "", str(e)
+
+
+def lan_neighbours(sweep=False):
+    """(ip, mac) pairs on the console machine's LAN; optionally ping the subnet first so the table is complete."""
+    if sweep and time.time() - SWEEP["t"] > 60:
+        SWEEP["t"] = time.time()
+        rc, out, _ = run_local(["ip", "-4", "route", "show", "default"], 3)
+        m = re.search(r"dev (\S+)", out)
+        if m:
+            rc, out, _ = run_local(["ip", "-4", "-o", "addr", "show", "dev", m.group(1)], 3)
+            for cidr in re.findall(r"inet (\d+\.\d+\.\d+\.\d+/\d+)", out):
+                try:
+                    import ipaddress
+                    net = ipaddress.ip_network(cidr, strict=False)
+                except ValueError:
+                    continue
+                if net.prefixlen < 22:                  # do not sweep anything bigger than 1024 addresses
+                    continue
+                run_local(["bash", "-c", "for ip in %s; do ping -n -c1 -W1 $ip >/dev/null 2>&1 & done; wait"
+                           % " ".join(str(a) for a in net.hosts())], 15)
+    rc, out, _ = run_local(["ip", "-4", "neigh", "show"], 3)
+    return [(f[0], f[f.index("lladdr") + 1].lower()) for f in (l.split() for l in out.splitlines()) if "lladdr" in f]
+
+
+def relocate(hid):
+    """The node stopped answering where we looked. Find it and check it is the same machine; returns the new route or None."""
+    user, name = ssh_parts(hid)
+    if not name:
+        return None
+    rec = ADDRS.get(hid) or {}
+    want = rec.get("hostname") or ((HOSTS[hid].inv or {}).get("hostname") if hid in HOSTS else None)
+    for cand in discover(hid):
+        argv = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "StrictHostKeyChecking=yes",
+                "-o", "HostKeyAlias=" + name, ("%s@%s" % (user, cand)) if user else cand, "hostname"]
+        rc, out, err = run_local(argv, 8)
+        got = out.strip()
+        if rc == 0 and got and (not want or got == want):
+            if cand == (rec.get("route") or name):
+                return None                             # it was reachable where we already look — not a move
+            with ADDR_LOCK:
+                r = dict(ADDRS.get(hid) or {})
+                if cand == name:
+                    r.pop("route", None)
+                else:
+                    r["route"] = cand
+                ADDRS[hid] = r
+                save_addrs()
+            log_event("ok", hid, "NODE FOUND at %s (hostname %s, host key verified)" % (cand, got))
+            return cand
+    return None
+
+
 # ════════════════════════════ remote exec ════════════════════════════
 def popen_script(hid, script, stdin_data=False, **kw):
     """Run a bash script on a host (script is sent on stdin)."""
-    target = host_cfg(hid).get("ssh")
-    argv = ["bash", "-s"] if not target else ["ssh"] + SSH_OPTS + [target, "bash -s"]
+    ssh = ssh_argv(hid)
+    argv = ["bash", "-s"] if not ssh else ssh + ["bash -s"]
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=kw.pop("stderr", subprocess.PIPE), **kw)
     try:
@@ -140,8 +322,8 @@ def popen_script(hid, script, stdin_data=False, **kw):
 
 def popen_cmd(hid, cmd, **kw):
     """Run a single shell command string on a host, leaving stdin/stdout for data."""
-    target = host_cfg(hid).get("ssh")
-    argv = ["bash", "-c", cmd] if not target else ["ssh"] + SSH_OPTS + [target, cmd]
+    ssh = ssh_argv(hid)
+    argv = ["bash", "-c", cmd] if not ssh else ssh + [cmd]
     return subprocess.Popen(argv, **kw)
 
 
@@ -214,7 +396,7 @@ class Host:
         mdir = c.get("model_dir")
         if mdir and mdir not in d.get("scan_dirs", []):
             d["scan_dirs"] = [mdir] + d.get("scan_dirs", [])
-        d["peers"] = {h["id"]: h["addr"] for h in CFG["hosts"] if h["id"] != self.id and h.get("addr")}
+        d["peers"] = {h["id"]: live_addr(h["id"]) for h in CFG["hosts"] if h["id"] != self.id and live_addr(h["id"])}
         return d
 
     def loop(self):
@@ -227,7 +409,7 @@ class Host:
             cfgjson = json.dumps(self.agent_cfg())
             try:
                 if c.get("ssh"):
-                    argv = ["ssh"] + SSH_OPTS + [c["ssh"], "python3 -u - " + q(cfgjson)]
+                    argv = ssh_argv(self.id) + ["python3 -u - " + q(cfgjson)]
                     p = subprocess.Popen(argv, stdin=open(AGENT_PATH, "rb"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 else:
                     p = subprocess.Popen([sys.executable, "-u", AGENT_PATH, cfgjson], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -250,6 +432,8 @@ class Host:
                 self.err = repr(e)
             if self.gen != gen:
                 continue                      # deliberate agent restart (rescan) — not an outage
+            if c.get("ssh") and UNREACHABLE.search(self.err or "") and relocate(self.id):
+                continue                      # found at a new address — reconnect there straight away
             if self.online:
                 self.online = False
                 log_event("crit", self.id, "LINK LOST — node unreachable" + (": " + self.err.splitlines()[-1] if self.err else ""))
@@ -306,6 +490,7 @@ class Host:
             HUB.publish("slow", {"host": self.id, "d": o})
         elif t == "inv":
             self.inv = o
+            learn_addr(self.id, o)
             for i in o.get("ifaces", []):
                 if not i.get("wifi") and i.get("mac"):
                     self.mac = i["mac"]
@@ -338,6 +523,10 @@ def save_macs():
 
 
 def start_hosts():
+    try:
+        ADDRS.update(json.load(open(ADDRS_PATH)))
+    except Exception:
+        pass
     macs = {}
     try:
         macs = json.load(open(os.path.join(STATE_DIR, "macs.json")))
@@ -1311,7 +1500,7 @@ def link_speed(hid):
 def net_test(task, src, dst, secs=3.0):
     """Measured TCP throughput src → dst (memory to memory, no disk)."""
     port = int(CFG.get("nettest_port", 7719))
-    addr = host_cfg(dst).get("addr")
+    addr = live_addr(dst)
     if not addr:
         raise RuntimeError("%s has no addr in lab.json" % dst)
     task.set("%s → %s" % (HOSTS_LABEL(src), HOSTS_LABEL(dst)))
@@ -1461,7 +1650,7 @@ def gw_backends():
             continue
         on = h.online and time.time() - h.last < 12
         local = not c.get("ssh")
-        pub = c.get("addr") or ""
+        pub = live_addr(hid)
         addr = "127.0.0.1" if local else pub
         if not addr:
             continue
@@ -1498,7 +1687,7 @@ GW = gateway.Gateway(gw_backends, lambda ev, data: HUB.publish(ev, data), log_ev
 
 
 def gw_configure():
-    lan = next((h.get("addr") for h in CFG["hosts"] if not h.get("ssh") and h.get("addr")), None)
+    lan = next((live_addr(h["id"]) for h in CFG["hosts"] if not h.get("ssh") and live_addr(h["id"])), None)
     GW.configure(CFG.get("gateway") or {}, lan)
 
 
@@ -1621,8 +1810,9 @@ def full_state():
         tasks = [t.to_json() for t in TASKS.values()]
         events = list(EVENTS)[-150:]
     pub = {k: CFG.get(k) for k in ("name", "ds4_repo", "ds4_branch")}
-    pub["hosts"] = [{k: h.get(k) for k in ("id", "callsign", "label", "role", "ssh", "addr")} |
-                    {"model_dir": host_cfg(h["id"]).get("model_dir"), "local": not h.get("ssh")} for h in CFG["hosts"]]
+    pub["hosts"] = [{k: h.get(k) for k in ("id", "callsign", "label", "role", "ssh")} |
+                    {"addr": live_addr(h["id"]), "addr_cfg": h.get("addr"), "route": (ADDRS.get(h["id"]) or {}).get("route"),
+                     "model_dir": host_cfg(h["id"]).get("model_dir"), "local": not h.get("ssh")} for h in CFG["hosts"]]
     return {"now": time.time(), "cfg": pub, "hosts": hosts, "models": merged_models(), "tasks": tasks,
             "events": events, "alerts": list(ALERTS.values()), "schemas": SCHEMAS, "controller": socket.gethostname(),
             "gw": GW.snapshot(), "nettests": NETTEST, "disktests": DISKTEST}
@@ -1656,7 +1846,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         allowed = {"localhost", "127.0.0.1", "::1", socket.gethostname()} | set(CFG.get("allowed_hosts", []))
         bind = CFG.get("bind", "127.0.0.1")
         if bind not in ("127.0.0.1", "localhost", "::1"):
-            allowed |= {bind} | {h.get("addr") for h in CFG["hosts"]}
+            allowed |= {bind} | {h.get("addr") for h in CFG["hosts"]} | {live_addr(h["id"]) for h in CFG["hosts"]}
         if host not in allowed:
             raise ApiError("host not allowed", 403)
         origin = self.headers.get("Origin")

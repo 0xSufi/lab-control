@@ -227,7 +227,7 @@ function buildBay(hid) {
   b.el.innerHTML = `
     <div class="fit"></div>
     <div class="bh"><span class="led pulse"></span><span class="cs">${esc(hc.callsign || hid)}</span><span class="nm">${esc(hc.label || hid)}</span>
-      <span class="meta">${esc(hc.addr || '')}${hc.local ? ' · LOCAL' : ''} · UP <b data-r="up">—</b> · LOAD <b data-r="load">—</b></span>
+      <span class="meta">${hc.addr_cfg && hc.addr !== hc.addr_cfg ? `<span class="c-amb" title="Found at a new address — lab.json says ${esc(hc.addr_cfg)}${hc.route ? '; ssh now goes to ' + esc(hc.route) : ''}">${esc(hc.addr)} ⇄</span>` : esc(hc.addr || '')}${hc.local ? ' · LOCAL' : ''} · UP <b data-r="up">—</b> · LOAD <b data-r="load">—</b></span>
       <button class="icon" data-act="host-shell" data-host="${hid}" title="Shell on ${esc(hid)}">&gt;_</button>
       <button class="icon" data-act="host" data-host="${hid}" title="Node detail">≡</button></div>
     <div class="spec">${spec}</div>
